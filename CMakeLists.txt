@@ -166,10 +166,17 @@ if(BUILD_UI)
         )
     endif()
 
-    add_executable(salad-monitor-ui
-        src/ui/main.cpp
-        src/ui/dashboard_app.cpp
-    )
+    if(WIN32)
+        add_executable(salad-monitor-ui WIN32
+            src/ui/main.cpp
+            src/ui/dashboard_app.cpp
+        )
+    else()
+        add_executable(salad-monitor-ui
+            src/ui/main.cpp
+            src/ui/dashboard_app.cpp
+        )
+    endif()
     target_link_libraries(salad-monitor-ui PRIVATE
         salad_core
         imgui_lib

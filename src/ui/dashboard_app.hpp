@@ -45,6 +45,8 @@ private:
 
     void start_http_server(int port);
     void stop_http_server();
+    void start_tunnel();
+    void stop_tunnel();
 
     void background_loop();
     void run_watchdog_pass(bool force_check = false);
@@ -63,6 +65,8 @@ private:
     std::unordered_map<std::string, std::string> machine_to_instance_;
     std::unordered_map<std::string, WorkerRecord> workers_;
     std::deque<LogEntry> logs_;
+    std::string tunnel_url_;
+    std::string tunnel_status_ = "Off";
 
     // UI state
     int active_tab_ = 0;
@@ -72,6 +76,7 @@ private:
     char buf_project_[128] = {};
     char buf_group_[128] = {};
     char buf_priority_[64] = {};
+    char buf_wallet_[128] = {};
     bool show_api_key_ = false;
     bool auto_scroll_logs_ = true;
 
@@ -81,6 +86,9 @@ private:
     std::unique_ptr<httplib::Server> http_server_;
     std::thread http_thread_;
     std::thread bg_thread_;
+    std::thread tunnel_thread_;
+    std::atomic<bool> tunnel_running_{false};
+    void* tunnel_proc_handle_ = nullptr;
 };
 
 }  // namespace salad

@@ -11,7 +11,18 @@
 #include <ctime>
 #include <map>
 #include <random>
+#include <regex>
 #include <vector>
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <Windows.h>
+#endif
 
 #include "core/gpu_utils.hpp"
 #include "core/profitability.hpp"
@@ -299,6 +310,7 @@ DashboardApp::DashboardApp(std::string config_path)
     copy_to_buf(buf_project_, sizeof(buf_project_), config_.salad_project);
     copy_to_buf(buf_group_, sizeof(buf_group_), config_.salad_group);
     copy_to_buf(buf_priority_, sizeof(buf_priority_), config_.salad_priority);
+    copy_to_buf(buf_wallet_, sizeof(buf_wallet_), config_.kryptex_wallet);
 
     add_log(LogLevel::Info, "SaladCloud Pearl Miner Watchdog initialized.");
 }
@@ -311,11 +323,15 @@ void DashboardApp::start() {
     if (running_.exchange(true)) return;
     apply_ultimate_theme();
     start_http_server(config_.listen_port);
+    if (config_.enable_tunnel) {
+        start_tunnel();
+    }
     bg_thread_ = std::thread(&DashboardApp::background_loop, this);
 }
 
 void DashboardApp::stop() {
     if (!running_.exchange(false)) return;
+    stop_tunnel();
     stop_http_server();
     if (bg_thread_.joinable()) {
         bg_thread_.join();
@@ -460,6 +476,131 @@ void DashboardApp::stop_http_server() {
     http_server_.reset();
 }
 
+void DashboardApp::start_tunnel() {
+#ifdef _WIN32
+    if (tunnel_running_.exchange(true)) return;
+    int port = 8080;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        port = config_.listen_port;
+        tunnel_status_ = "Starting...";
+        tunnel_url_.clear();
+    }
+
+    tunnel_thread_ = std::thread([this, port]() {
+        const char* candidates[] = {
+            "cloudflared.exe",
+            "C:\\Program Files (x86)\\cloudflared\\cloudflared.exe",
+            "C:\\Program Files\\cloudflared\\cloudflared.exe"
+        };
+        std::string cf_path = "cloudflared.exe";
+        for (const char* c : candidates) {
+            if (GetFileAttributesA(c) != INVALID_FILE_ATTRIBUTES) {
+                cf_path = c;
+                break;
+            }
+        }
+
+        SECURITY_ATTRIBUTES sa{};
+        sa.nLength = sizeof(sa);
+        sa.bInheritHandle = TRUE;
+        HANDLE hRead = nullptr, hWrite = nullptr;
+        if (!CreatePipe(&hRead, &hWrite, &sa, 0)) {
+            std::lock_guard<std::mutex> lock(mutex_);
+            tunnel_status_ = "Pipe failed";
+            tunnel_running_.store(false);
+            return;
+        }
+        SetHandleInformation(hRead, HANDLE_FLAG_INHERIT, 0);
+
+        STARTUPINFOA si{};
+        si.cb = sizeof(si);
+        si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
+        si.wShowWindow = SW_HIDE;
+        si.hStdOutput = hWrite;
+        si.hStdError = hWrite;
+
+        PROCESS_INFORMATION pi{};
+        std::string cmd = "\"" + cf_path + "\" tunnel --no-autoupdate --url http://127.0.0.1:" + std::to_string(port);
+        std::vector<char> cmd_buf(cmd.begin(), cmd.end());
+        cmd_buf.push_back('\0');
+
+        BOOL ok = CreateProcessA(
+            nullptr, cmd_buf.data(), nullptr, nullptr, TRUE,
+            CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
+        CloseHandle(hWrite);
+
+        if (!ok) {
+            CloseHandle(hRead);
+            std::lock_guard<std::mutex> lock(mutex_);
+            tunnel_status_ = "cloudflared not found";
+            tunnel_running_.store(false);
+            add_log(LogLevel::Warn, "Built-in tunnel: cloudflared.exe not found.");
+            return;
+        }
+
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            tunnel_proc_handle_ = pi.hProcess;
+        }
+        CloseHandle(pi.hThread);
+        add_log(LogLevel::Info, "Built-in Cloudflare tunnel started silently.");
+
+        static const std::regex url_re(R"(https://[a-zA-Z0-9\-]+\.trycloudflare\.com)");
+        char buf[1024];
+        std::string accum;
+        DWORD bytes_read = 0;
+        while (tunnel_running_.load() && ReadFile(hRead, buf, sizeof(buf) - 1, &bytes_read, nullptr) && bytes_read > 0) {
+            buf[bytes_read] = '\0';
+            accum.append(buf, bytes_read);
+            std::smatch m;
+            if (std::regex_search(accum, m, url_re)) {
+                std::string found = m[0].str();
+                std::lock_guard<std::mutex> lock(mutex_);
+                if (tunnel_url_ != found) {
+                    tunnel_url_ = found;
+                    tunnel_status_ = "Online";
+                    logs_.push_back(LogEntry{format_timestamp(), LogLevel::Info, "Tunnel URL ready: " + found});
+                }
+            }
+            if (accum.size() > 8192) accum.erase(0, accum.size() - 2048);
+        }
+
+        CloseHandle(hRead);
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (tunnel_proc_handle_) {
+                TerminateProcess(static_cast<HANDLE>(tunnel_proc_handle_), 0);
+                CloseHandle(static_cast<HANDLE>(tunnel_proc_handle_));
+                tunnel_proc_handle_ = nullptr;
+            }
+            tunnel_status_ = "Off";
+        }
+        tunnel_running_.store(false);
+    });
+#endif
+}
+
+void DashboardApp::stop_tunnel() {
+#ifdef _WIN32
+    tunnel_running_.store(false);
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (tunnel_proc_handle_) {
+            TerminateProcess(static_cast<HANDLE>(tunnel_proc_handle_), 0);
+            CloseHandle(static_cast<HANDLE>(tunnel_proc_handle_));
+            tunnel_proc_handle_ = nullptr;
+        }
+    }
+    if (tunnel_thread_.joinable()) {
+        tunnel_thread_.join();
+    }
+    std::lock_guard<std::mutex> lock(mutex_);
+    tunnel_url_.clear();
+    tunnel_status_ = "Off";
+#endif
+}
+
 void DashboardApp::refresh_market_and_salad_data() {
     std::string err;
     if (auto stats = fetch_pearl_network_stats(&err)) {
@@ -504,7 +645,7 @@ void DashboardApp::refresh_market_and_salad_data() {
                                                   cfg_copy.salad_group, cfg_copy.salad_api_key, &i_err);
             if (!inst_map.empty()) {
                 std::string k_err;
-                auto kryptex_workers = fetch_kryptex_workers("krxXWQJQPQ", &k_err);
+                auto kryptex_workers = fetch_kryptex_workers(cfg_copy.kryptex_wallet, &k_err);
 
                 std::lock_guard<std::mutex> lock(mutex_);
                 machine_to_instance_ = std::move(inst_map);
@@ -662,15 +803,15 @@ void DashboardApp::background_loop() {
     while (running_.load()) {
         int64_t now = static_cast<int64_t>(std::time(nullptr));
 
-        if (force_pricing_refresh_.exchange(false) || (now - last_market_poll >= 300)) {
-            refresh_market_and_salad_data();
-            last_market_poll = static_cast<int64_t>(std::time(nullptr));
-        }
-
         uint64_t interval_sec = 60;
         {
             std::lock_guard<std::mutex> lock(mutex_);
             interval_sec = std::max<uint64_t>(5, config_.check_interval_sec);
+        }
+
+        if (force_pricing_refresh_.exchange(false) || (now - last_market_poll >= static_cast<int64_t>(interval_sec))) {
+            refresh_market_and_salad_data();
+            last_market_poll = static_cast<int64_t>(std::time(nullptr));
         }
 
         if (force_watchdog_tick_.exchange(false) ||
@@ -1137,11 +1278,19 @@ void DashboardApp::render_watchdog_tab() {
 }
 
 void DashboardApp::render_salad_api_tab() {
-    render_tab_header("SaladCloud API", "Credentials and container group settings persisted to config.json.");
+    render_tab_header("SaladCloud API", "Enter your SaladCloud & Kryptex details below. Everything saves automatically to config.json.");
 
     bool changed = false;
+    bool tunnel_toggled = false;
+    bool new_tunnel_state = false;
+    std::string tunnel_url_copy;
+    std::string tunnel_status_copy;
+
     {
         std::lock_guard<std::mutex> lock(mutex_);
+        tunnel_url_copy = tunnel_url_;
+        tunnel_status_copy = tunnel_status_;
+
         ImGui::PushItemWidth(400.0f);
         ImGuiInputTextFlags key_flags = show_api_key_ ? ImGuiInputTextFlags_None : ImGuiInputTextFlags_Password;
         if (ImGui::InputText("SALAD_API_KEY", buf_api_key_, sizeof(buf_api_key_), key_flags)) {
@@ -1167,11 +1316,37 @@ void DashboardApp::render_salad_api_tab() {
             config_.salad_priority = buf_priority_;
             changed = true;
         }
+        if (ImGui::InputText("KRYPTEX_WALLET", buf_wallet_, sizeof(buf_wallet_))) {
+            config_.kryptex_wallet = buf_wallet_;
+            changed = true;
+        }
         if (ImGui::InputInt("LISTEN_PORT (restart req)", &config_.listen_port)) {
             config_.listen_port = std::clamp(config_.listen_port, 1024, 65535);
             changed = true;
         }
         ImGui::PopItemWidth();
+
+        ImGui::Dummy(ImVec2(0, 8));
+        if (DrawNeonToggle("Built-in Public Tunnel (for salad-agent heartbeats)", &config_.enable_tunnel)) {
+            changed = true;
+            tunnel_toggled = true;
+            new_tunnel_state = config_.enable_tunnel;
+        }
+    }
+
+    if (tunnel_toggled) {
+        if (new_tunnel_state) start_tunnel();
+        else stop_tunnel();
+    }
+
+    if (!tunnel_url_copy.empty()) {
+        ImGui::TextColored(ImVec4(0.18f, 0.92f, 0.54f, 1.0f), "DASHBOARD_URL: %s", tunnel_url_copy.c_str());
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Copy URL")) {
+            ImGui::SetClipboardText(tunnel_url_copy.c_str());
+        }
+    } else if (new_tunnel_state || tunnel_status_copy != "Off") {
+        ImGui::TextDisabled("Tunnel Status: %s", tunnel_status_copy.c_str());
     }
 
     ImGui::Dummy(ImVec2(0, 12));

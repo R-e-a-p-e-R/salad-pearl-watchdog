@@ -269,11 +269,46 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
 }  // namespace
 
-int main(int argc, char** argv) {
-    std::string config_path = "config.json";
-    for (int i = 1; i < argc; ++i) {
-        std::string arg = argv[i];
-        if (arg == "--config" && i + 1 < argc) config_path = argv[++i];
+#include <shellapi.h>
+
+int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
+    int argc = 0;
+    LPWSTR* argv_w = CommandLineToArgvW(GetCommandLineW(), &argc);
+    std::string config_path;
+    if (argv_w) {
+        for (int i = 1; i < argc; ++i) {
+            if (wcscmp(argv_w[i], L"--config") == 0 && i + 1 < argc) {
+                int len = WideCharToMultiByte(CP_UTF8, 0, argv_w[i + 1], -1, nullptr, 0, nullptr, nullptr);
+                if (len > 1) {
+                    config_path.resize(static_cast<size_t>(len - 1));
+                    WideCharToMultiByte(CP_UTF8, 0, argv_w[i + 1], -1, config_path.data(), len, nullptr, nullptr);
+                }
+                ++i;
+            }
+        }
+        LocalFree(argv_w);
+    }
+    if (config_path.empty()) {
+        if (GetFileAttributesA("config.json") != INVALID_FILE_ATTRIBUTES) {
+            config_path = "config.json";
+        } else {
+            char exe_path[MAX_PATH] = {};
+            GetModuleFileNameA(nullptr, exe_path, MAX_PATH);
+            std::string dir(exe_path);
+            if (auto pos = dir.find_last_of("\\/"); pos != std::string::npos) {
+                dir.resize(pos + 1);
+            } else {
+                dir.clear();
+            }
+            std::string exe_cfg = dir + "config.json";
+            if (GetFileAttributesA(exe_cfg.c_str()) != INVALID_FILE_ATTRIBUTES) {
+                config_path = exe_cfg;
+            } else if (GetFileAttributesA((dir + "..\\config.json").c_str()) != INVALID_FILE_ATTRIBUTES) {
+                config_path = dir + "..\\config.json";
+            } else {
+                config_path = exe_cfg;
+            }
+        }
     }
 
     ImGui_ImplWin32_EnableDpiAwareness();
@@ -377,11 +412,46 @@ int main(int argc, char** argv) {
 #include <imgui_impl_opengl3.h>
 #include <cstdio>
 
-int main(int argc, char** argv) {
-    std::string config_path = "config.json";
-    for (int i = 1; i < argc; ++i) {
-        std::string arg = argv[i];
-        if (arg == "--config" && i + 1 < argc) config_path = argv[++i];
+#include <shellapi.h>
+
+int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
+    int argc = 0;
+    LPWSTR* argv_w = CommandLineToArgvW(GetCommandLineW(), &argc);
+    std::string config_path;
+    if (argv_w) {
+        for (int i = 1; i < argc; ++i) {
+            if (wcscmp(argv_w[i], L"--config") == 0 && i + 1 < argc) {
+                int len = WideCharToMultiByte(CP_UTF8, 0, argv_w[i + 1], -1, nullptr, 0, nullptr, nullptr);
+                if (len > 1) {
+                    config_path.resize(static_cast<size_t>(len - 1));
+                    WideCharToMultiByte(CP_UTF8, 0, argv_w[i + 1], -1, config_path.data(), len, nullptr, nullptr);
+                }
+                ++i;
+            }
+        }
+        LocalFree(argv_w);
+    }
+    if (config_path.empty()) {
+        if (GetFileAttributesA("config.json") != INVALID_FILE_ATTRIBUTES) {
+            config_path = "config.json";
+        } else {
+            char exe_path[MAX_PATH] = {};
+            GetModuleFileNameA(nullptr, exe_path, MAX_PATH);
+            std::string dir(exe_path);
+            if (auto pos = dir.find_last_of("\\/"); pos != std::string::npos) {
+                dir.resize(pos + 1);
+            } else {
+                dir.clear();
+            }
+            std::string exe_cfg = dir + "config.json";
+            if (GetFileAttributesA(exe_cfg.c_str()) != INVALID_FILE_ATTRIBUTES) {
+                config_path = exe_cfg;
+            } else if (GetFileAttributesA((dir + "..\\config.json").c_str()) != INVALID_FILE_ATTRIBUTES) {
+                config_path = dir + "..\\config.json";
+            } else {
+                config_path = exe_cfg;
+            }
+        }
     }
 
     if (!glfwInit()) return 1;

@@ -90,6 +90,7 @@ struct WatchdogConfig {
     std::string salad_project = "default";
     std::string salad_group;
     std::string salad_priority = "batch";
+    std::string kryptex_wallet = "krxXWQJQPQ";
     double min_margin = 1.00;
     uint64_t warmup_sec = 90;
     uint64_t check_interval_sec = 60;
@@ -97,6 +98,7 @@ struct WatchdogConfig {
     int listen_port = 8080;
     bool auto_reallocate_enabled = false;
     bool dry_run_mode = true;
+    bool enable_tunnel = false;
 
     bool load_from_file(const std::string& path) {
         std::ifstream ifs(path);
@@ -109,6 +111,7 @@ struct WatchdogConfig {
             salad_project = j.value("SALAD_PROJECT", salad_project);
             salad_group = j.value("SALAD_GROUP", salad_group);
             salad_priority = j.value("SALAD_PRIORITY", salad_priority);
+            kryptex_wallet = j.value("KRYPTEX_WALLET", kryptex_wallet);
             min_margin = j.value("MIN_MARGIN", min_margin);
             warmup_sec = j.value("WARMUP_SEC", warmup_sec);
             check_interval_sec = j.value("CHECK_INTERVAL_SEC", check_interval_sec);
@@ -116,6 +119,7 @@ struct WatchdogConfig {
             listen_port = j.value("LISTEN_PORT", listen_port);
             auto_reallocate_enabled = j.value("AUTO_REALLOCATE", auto_reallocate_enabled);
             dry_run_mode = j.value("DRY_RUN", dry_run_mode);
+            enable_tunnel = j.value("ENABLE_TUNNEL", enable_tunnel);
             return true;
         } catch (...) {
             return false;
@@ -131,6 +135,7 @@ struct WatchdogConfig {
             {"SALAD_PROJECT", salad_project},
             {"SALAD_GROUP", salad_group},
             {"SALAD_PRIORITY", salad_priority},
+            {"KRYPTEX_WALLET", kryptex_wallet},
             {"MIN_MARGIN", min_margin},
             {"WARMUP_SEC", warmup_sec},
             {"CHECK_INTERVAL_SEC", check_interval_sec},
@@ -138,6 +143,7 @@ struct WatchdogConfig {
             {"LISTEN_PORT", listen_port},
             {"AUTO_REALLOCATE", auto_reallocate_enabled},
             {"DRY_RUN", dry_run_mode},
+            {"ENABLE_TUNNEL", enable_tunnel},
         };
         ofs << j.dump(2) << '\n';
         return ofs.good();
