@@ -1,0 +1,7 @@
+build/
+config.json
+cloudflared.log
+imgui.ini
+*.user
+*.suo
+.vs/
